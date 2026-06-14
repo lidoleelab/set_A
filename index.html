@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Complete Set A</title>
+
+<style>
+body {
+  margin: 0;
+  background: #000;
+  overflow: hidden;
+  user-select: none;
+  cursor: none;
+}
+
+canvas {
+  display: block;
+  background: #000;
+}
+
+#start {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+  color: white;
+  font-family: Helvetica, Arial, sans-serif;
+  font-size: 20px;
+  line-height: 1.8;
+  text-align: center;
+  cursor: pointer;
+  z-index: 10;
+}
+
+.green {
+  color: #00ff00;
+}
+</style>
+</head>
+
+<body>
+<canvas id="game"></canvas>
+
+<div id="start">
+  <div>
+    { Ø } collects ∈ A<br>
+    Complete Set A<br><br>
+    <span class="green">Click to Start</span>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const startScreen = document.getElementById("start");
+
+let W, H;
+let offsetX = 0;
+let offsetY = 0;
+
+const UI_SIZE = 18;
+const PLAYER_SIZE = 19.25;
+const STATUS_SIZE = 20;
+const ITEM_SIZE = 25;
+const BULLET_SIZE = 18;
+
+function resize() {
+  const s = Math.min(window.innerWidth, window.innerHeight);
+
+  W = s;
+  H = s;
+
+  canvas.width = W;
+  canvas.height = H;
+
+  offsetX = (window.innerWidth - W) / 2;
+  offsetY = (window.innerHeight - H) / 2;
+
+  canvas.style.position = "absolute";
+  canvas.style.left = offsetX + "px";
+  canvas.style.top = offsetY + "px";
+}
+
+window.addEventListener("resize", resize);
+resize();
+
+const emojiPool = [
+  "😎", "😮", "😐", "🙂", "😶",
+  "🙁", "😕", "😑", "😬", "😴"
+];
+
+const maxLevel = 5;
+
+let level = 1;
+let targetSet = [];
+let enemySet = [];
+let collected = [];
+
+let player = {
+  x: W / 2,
+  y: H - 34,
+  width: 60,
+  height: 32
+};
+
+let items = [];
+let bullets = [];
+let running = false;
+let gameState = "start";
+let spawnTimer = 0;
+let message = "";
+
+function gameFont(size) {
+  return `${size}px Helvetica, Arial, sans-serif`;
+}
+
+function getPlayerString() {
+  const content = collected.length === 0 ? "Ø" : collected.join(" ");
+  return "{ " + content + " }";
+}
+
+function getPlayerWidth() {
+  ctx.font = gameFont(PLAYER_SIZE);
+  return ctx.measureText(getPlayerString()).width + 18;
+}
+
+function setupLevel() {
+  targetSet = emojiPool.slice(0, level);
+  enemySet = emojiPool.slice(level);
+
+  collected = [];
+  items = [];
+  bullets = [];
+  spawnTimer = 0;
+  message = "";
+  running = true;
+  gameState = "running";
+
+  player.x = W / 2;
+  player.y = H - 34;
+  player.width = getPlayerWidth();
+  player.height = 32;
+}
+
+function resetFromLevelOne() {
+  level = 1;
+  setupLevel();
+}
+
+function restartCurrentLevel() {
+  setupLevel();
+}
+
+function nextLevel() {
+  running = false;
+  gameState = "complete";
+
+  setTimeout(() => {
+    level++;
+
+    if (level > maxLevel) {
+      gameState = "finished";
+      running = false;
+
+      startScreen.innerHTML =
+        "<div>" +
+        "Set A Completed<br><br>" +
+        "<span class='green'>Click to Restart</span>" +
+        "</div>";
+
+      startScreen.style.display = "flex";
+      document.body.style.cursor = "pointer";
+    } else {
+      setupLevel();
+    }
+  }, 1000);
+}
+
+function gameOver(reason) {
+  running = false;
+  gameState = "gameover";
+  message = reason;
+
+  startScreen.innerHTML =
+    "<div>" +
+    "Level " + level + "<br>" +
+    reason +
+    "<br><br>" +
+    "<span class='green'>Click to Retry</span>" +
+    "</div>";
+
+  startScreen.style.display = "flex";
+  document.body.style.cursor = "pointer";
+}
+
+function friendChance() {
+  return Math.max(0.25, 0.42 - level * 0.03);
+}
+
+function spawnItem() {
+  const isFriend = Math.random() < friendChance();
+
+  if (isFriend) {
+    const emoji = targetSet[Math.floor(Math.random() * targetSet.length)];
+
+    items.push({
+      type: "friend",
+      symbol: emoji,
+      x: Math.random() * (W - 80) + 40,
+      y: -40,
+      size: ITEM_SIZE,
+      speed: 1.4 + level * 0.25 + Math.random()
+    });
+  } else {
+    const emoji = enemySet[Math.floor(Math.random() * enemySet.length)];
+
+    items.push({
+      type: "enemy",
+      symbol: emoji,
+      x: Math.random() * (W - 80) + 40,
+      y: -40,
+      size: ITEM_SIZE,
+      speed: 1.8 + level * 0.4 + Math.random()
+    });
+  }
+}
+
+function shoot() {
+  if (!running) return;
+
+  bullets.push({
+    symbol: "•",
+    x: player.x,
+    y: player.y - 28,
+    size: BULLET_SIZE,
+    vx: 0,
+    vy: -17
+  });
+}
+
+function rectsCollide(a, b) {
+  return (
+    a.x < b.x + b.w &&
+    a.x + a.w > b.x &&
+    a.y < b.y + b.h &&
+    a.y + a.h > b.y
+  );
+}
+
+function getItemRect(item) {
+  return {
+    x: item.x - item.size / 2,
+    y: item.y - item.size,
+    w: item.size,
+    h: item.size
+  };
+}
+
+function getBulletRect(bullet) {
+  return {
+    x: bullet.x - 10,
+    y: bullet.y - 10,
+    w: 20,
+    h: 20
+  };
+}
+
+function getPlayerRect() {
+  player.width = getPlayerWidth();
+
+  return {
+    x: player.x - player.width / 2,
+    y: player.y - player.height / 2,
+    w: player.width,
+    h: player.height
+  };
+}
+
+function update() {
+  if (!running) return;
+
+  spawnTimer++;
+
+  const spawnRate = Math.max(17, 72 - level * 7);
+
+  if (spawnTimer > spawnRate) {
+    spawnItem();
+    spawnTimer = 0;
+  }
+
+  const playerRect = getPlayerRect();
+
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    item.y += item.speed;
+
+    const itemRect = getItemRect(item);
+
+    if (rectsCollide(itemRect, playerRect)) {
+      if (item.type === "friend") {
+        if (!collected.includes(item.symbol)) {
+          collected.push(item.symbol);
+        }
+
+        items.splice(i, 1);
+
+        if (targetSet.every(e => collected.includes(e))) {
+          message = "Completed";
+          nextLevel();
+        }
+      } else {
+        gameOver("∉ A entered " + getPlayerString());
+      }
+    }
+
+    if (item.y > H + 50) {
+      if (item.type === "enemy") {
+        gameOver("∉ A reached the ground");
+      } else {
+        items.splice(i, 1);
+      }
+    }
+  }
+
+  for (let b = bullets.length - 1; b >= 0; b--) {
+    const bullet = bullets[b];
+
+    bullet.y += bullet.vy;
+
+    for (let i = items.length - 1; i >= 0; i--) {
+      const item = items[i];
+
+      if (rectsCollide(getBulletRect(bullet), getItemRect(item))) {
+        if (item.type === "enemy") {
+          items.splice(i, 1);
+          bullets.splice(b, 1);
+        } else {
+          gameOver("∈ A was deleted");
+        }
+        break;
+      }
+    }
+
+    if (bullet.y < -40) {
+      bullets.splice(b, 1);
+    }
+  }
+}
+
+function drawUI() {
+  ctx.fillStyle = "#fff";
+  ctx.font = gameFont(UI_SIZE);
+  ctx.textAlign = "left";
+
+  ctx.fillText("Level " + level + " / " + maxLevel, 18, 32);
+  ctx.fillText("A = { " + targetSet.join(" ") + " }", 18, 58);
+  ctx.fillText("Collected = " + getPlayerString(), 18, 84);
+
+  if (message) {
+    ctx.fillStyle = "#00ff00";
+    ctx.fillText(message, 18, 114);
+  }
+}
+
+function drawPlayer() {
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#fff";
+  ctx.font = gameFont(PLAYER_SIZE);
+
+  const text = getPlayerString();
+  ctx.fillText(text, player.x, player.y);
+
+  player.width = ctx.measureText(text).width + 18;
+}
+
+function drawItems() {
+  for (const item of items) {
+    ctx.textAlign = "center";
+    ctx.font = item.size + "px Helvetica, Arial, sans-serif";
+    ctx.fillStyle = "#fff";
+    ctx.fillText(item.symbol, item.x, item.y);
+  }
+}
+
+function drawBullets() {
+  ctx.font = gameFont(BULLET_SIZE);
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#fff";
+
+  for (const bullet of bullets) {
+    ctx.fillText(bullet.symbol, bullet.x, bullet.y);
+  }
+}
+
+function drawStatusScreen() {
+  if (gameState === "complete") {
+    ctx.fillStyle = "#00ff00";
+    ctx.font = gameFont(STATUS_SIZE);
+    ctx.textAlign = "center";
+    ctx.fillText("Set A Completed", W / 2, H / 2);
+  }
+
+  if (gameState === "finished") {
+    ctx.fillStyle = "#00ff00";
+    ctx.font = gameFont(STATUS_SIZE);
+    ctx.textAlign = "center";
+    ctx.fillText("Set A Completed", W / 2, H / 2);
+  }
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+
+  drawUI();
+  drawItems();
+  drawBullets();
+  drawPlayer();
+  drawStatusScreen();
+}
+
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+document.addEventListener("mousemove", e => {
+  const localX = e.clientX - offsetX;
+  const localY = e.clientY - offsetY;
+
+  player.x = Math.max(
+    player.width / 2,
+    Math.min(W - player.width / 2, localX)
+  );
+
+  player.y = Math.max(
+    player.height / 2,
+    Math.min(H - 18, localY)
+  );
+});
+
+document.addEventListener("click", () => {
+  if (startScreen.style.display !== "none") {
+    startScreen.style.display = "none";
+    document.body.style.cursor = "none";
+
+    if (gameState === "gameover") {
+      restartCurrentLevel();
+    } else {
+      resetFromLevelOne();
+    }
+  } else {
+    shoot();
+  }
+});
+
+document.addEventListener("keydown", e => {
+  if (e.code === "Space") {
+    shoot();
+  }
+});
+
+loop();
+</script>
+</body>
+</html>
