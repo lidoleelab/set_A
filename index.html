@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
 <title>Complete Set A</title>
 
 <style>
@@ -11,6 +11,7 @@ body {
   background: #000;
   overflow: hidden;
   user-select: none;
+  touch-action: none;
   cursor: none;
 }
 
@@ -61,6 +62,8 @@ const startScreen = document.getElementById("start");
 let W, H;
 let offsetX = 0;
 let offsetY = 0;
+let isMobileLayout = false;
+let lastTouchTime = 0;
 
 const UI_SIZE = 18;
 const PLAYER_SIZE = 19.25;
@@ -68,11 +71,73 @@ const STATUS_SIZE = 20;
 const ITEM_SIZE = 25;
 const BULLET_SIZE = 18;
 
-function resize() {
-  const s = Math.min(window.innerWidth, window.innerHeight);
+let audioCtx = null;
 
-  W = s;
-  H = s;
+function initAudio() {
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  }
+
+  if (audioCtx.state === "suspended") {
+    audioCtx.resume();
+  }
+}
+
+function tone(freq, duration = 0.08, type = "sine", volume = 0.08) {
+  if (!audioCtx) return;
+
+  const now = audioCtx.currentTime;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, now);
+
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.exponentialRampToValueAtTime(volume, now + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+
+  osc.start(now);
+  osc.stop(now + duration + 0.02);
+}
+
+function soundShoot() {
+  tone(900, 0.04, "square", 0.035);
+}
+
+function soundCollect() {
+  tone(420, 0.08, "sine", 0.07);
+  setTimeout(() => tone(560, 0.07, "sine", 0.06), 55);
+}
+
+function soundDelete() {
+  tone(1200, 0.045, "triangle", 0.055);
+}
+
+function soundError() {
+  tone(90, 0.16, "sawtooth", 0.08);
+}
+
+function soundComplete() {
+  tone(420, 0.09, "sine", 0.07);
+  setTimeout(() => tone(560, 0.09, "sine", 0.07), 90);
+  setTimeout(() => tone(760, 0.12, "sine", 0.08), 180);
+}
+
+function resize() {
+  if (window.innerWidth < window.innerHeight) {
+    W = window.innerWidth;
+    H = window.innerHeight;
+    isMobileLayout = true;
+  } else {
+    const s = Math.min(window.innerWidth, window.innerHeight);
+    W = s;
+    H = s;
+    isMobileLayout = false;
+  }
 
   canvas.width = W;
   canvas.height = H;
@@ -83,10 +148,11 @@ function resize() {
   canvas.style.position = "absolute";
   canvas.style.left = offsetX + "px";
   canvas.style.top = offsetY + "px";
+
+  player.y = Math.min(player.y, H - 18);
 }
 
 window.addEventListener("resize", resize);
-resize();
 
 const emojiPool = [
   "😎", "😮", "😐", "🙂", "😶",
@@ -101,8 +167,8 @@ let enemySet = [];
 let collected = [];
 
 let player = {
-  x: W / 2,
-  y: H - 34,
+  x: 0,
+  y: 0,
   width: 60,
   height: 32
 };
@@ -113,6 +179,8 @@ let running = false;
 let gameState = "start";
 let spawnTimer = 0;
 let message = "";
+
+resize();
 
 function gameFont(size) {
   return `${size}px Helvetica, Arial, sans-serif`;
@@ -158,6 +226,7 @@ function restartCurrentLevel() {
 function nextLevel() {
   running = false;
   gameState = "complete";
+  soundComplete();
 
   setTimeout(() => {
     level++;
@@ -184,6 +253,7 @@ function gameOver(reason) {
   running = false;
   gameState = "gameover";
   message = reason;
+  soundError();
 
   startScreen.innerHTML =
     "<div>" +
@@ -240,6 +310,36 @@ function shoot() {
     vx: 0,
     vy: -17
   });
+
+  soundShoot();
+}
+
+function movePlayer(clientX, clientY) {
+  const localX = clientX - offsetX;
+  const localY = clientY - offsetY;
+
+  player.x = Math.max(
+    player.width / 2,
+    Math.min(W - player.width / 2, localX)
+  );
+
+  player.y = Math.max(
+    player.height / 2,
+    Math.min(H - 18, localY)
+  );
+}
+
+function startGame() {
+  initAudio();
+
+  startScreen.style.display = "none";
+  document.body.style.cursor = "none";
+
+  if (gameState === "gameover") {
+    restartCurrentLevel();
+  } else {
+    resetFromLevelOne();
+  }
 }
 
 function rectsCollide(a, b) {
@@ -304,6 +404,7 @@ function update() {
       if (item.type === "friend") {
         if (!collected.includes(item.symbol)) {
           collected.push(item.symbol);
+          soundCollect();
         }
 
         items.splice(i, 1);
@@ -338,6 +439,7 @@ function update() {
         if (item.type === "enemy") {
           items.splice(i, 1);
           bullets.splice(b, 1);
+          soundDelete();
         } else {
           gameOver("∈ A was deleted");
         }
@@ -429,37 +531,48 @@ function loop() {
 }
 
 document.addEventListener("mousemove", e => {
-  const localX = e.clientX - offsetX;
-  const localY = e.clientY - offsetY;
-
-  player.x = Math.max(
-    player.width / 2,
-    Math.min(W - player.width / 2, localX)
-  );
-
-  player.y = Math.max(
-    player.height / 2,
-    Math.min(H - 18, localY)
-  );
+  movePlayer(e.clientX, e.clientY);
 });
 
 document.addEventListener("click", () => {
-  if (startScreen.style.display !== "none") {
-    startScreen.style.display = "none";
-    document.body.style.cursor = "none";
+  if (Date.now() - lastTouchTime < 450) return;
 
-    if (gameState === "gameover") {
-      restartCurrentLevel();
-    } else {
-      resetFromLevelOne();
-    }
+  if (startScreen.style.display !== "none") {
+    startGame();
   } else {
     shoot();
   }
 });
 
+document.addEventListener("touchstart", e => {
+  lastTouchTime = Date.now();
+  initAudio();
+
+  if (startScreen.style.display !== "none") {
+    startGame();
+    e.preventDefault();
+    return;
+  }
+
+  const touch = e.touches[0];
+  movePlayer(touch.clientX, touch.clientY);
+  shoot();
+
+  e.preventDefault();
+}, { passive: false });
+
+document.addEventListener("touchmove", e => {
+  if (!running) return;
+
+  const touch = e.touches[0];
+  movePlayer(touch.clientX, touch.clientY);
+
+  e.preventDefault();
+}, { passive: false });
+
 document.addEventListener("keydown", e => {
   if (e.code === "Space") {
+    initAudio();
     shoot();
   }
 });
